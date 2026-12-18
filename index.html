@@ -1,0 +1,1261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" id="meta-theme-color" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AccuCast" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>AccuCast</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #0c0c0f;
+      --surface-2: #16161b;
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.16);
+      --accent-fg: #0b1120;
+      --radius: 1.25rem;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      overflow-x: hidden;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: calc(env(safe-area-inset-bottom) + 1.5rem);
+      padding-left: env(safe-area-inset-left);
+      padding-right: env(safe-area-inset-right);
+    }
+
+    .app-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+
+    .app-subcard {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 0.9rem;
+    }
+
+    .accent-bg {
+      background-color: var(--accent);
+      color: var(--accent-fg);
+    }
+
+    .accent-soft {
+      background-color: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .accent-text {
+      color: var(--accent);
+    }
+
+    /* Smooth pure-CSS accordion transition */
+    .accordion-wrapper {
+      display: grid;
+      grid-template-rows: 0fr;
+      transition: grid-template-rows 260ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    }
+    .accordion-wrapper.open {
+      grid-template-rows: 1fr;
+    }
+    .accordion-inner {
+      overflow: hidden;
+    }
+
+    /* Pull-to-refresh indicator */
+    #ptr-indicator {
+      height: 0px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      transition: height 200ms ease, opacity 200ms ease;
+      opacity: 0;
+    }
+
+    /* Radar container & fullscreen */
+    #radar-card.fullscreen {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      width: 100vw;
+      height: 100dvh;
+      max-width: none !important;
+      margin: 0 !important;
+      border-radius: 0 !important;
+      border: none !important;
+      display: flex;
+      flex-direction: column;
+      padding: calc(env(safe-area-inset-top) + 0.75rem) calc(env(safe-area-inset-right) + 0.75rem) calc(env(safe-area-inset-bottom) + 0.75rem) calc(env(safe-area-inset-left) + 0.75rem);
+      background: var(--bg);
+    }
+
+    #radar-card.fullscreen #map-wrapper {
+      flex: 1 1 auto;
+      height: auto !important;
+      min-height: 0;
+    }
+
+    .leaflet-container {
+      background: #0b0e14;
+      font-family: inherit;
+    }
+
+    /* Hide scrollbar on horizontal strip */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Tactile tap response */
+    button, .tap {
+      touch-action: manipulation;
+    }
+    button:active {
+      transform: scale(0.97);
+    }
+
+    /* Spin animation for sync icon */
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .spin {
+      animation: spin 0.8s linear infinite;
+    }
+
+    /* Accent slider styling */
+    input[type="range"].accent-slider {
+      accent-color: var(--accent);
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="max-w-[480px] mx-auto px-3.5 pt-2 pb-6 space-y-3">
+    <!-- Pull to Refresh Indicator -->
+    <div id="ptr-indicator">
+      <div class="flex items-center gap-2 text-xs font-medium py-2 px-3 rounded-full app-subcard">
+        <svg id="ptr-icon" class="w-4 h-4 accent-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+          <path d="M21 3v6h-6" />
+        </svg>
+        <span id="ptr-text">Pull to refresh</span>
+      </div>
+    </div>
+
+    <!-- Header -->
+    <header class="flex items-center justify-between gap-2 pt-1 pb-0.5">
+      <button id="btn-open-search" class="flex items-center gap-2 min-w-0 text-left px-2 py-1.5 rounded-xl hover:opacity-90 transition">
+        <svg class="w-4 h-4 shrink-0 accent-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/>
+          <circle cx="12" cy="10" r="3"/>
+        </svg>
+        <div class="min-w-0">
+          <div id="header-city" class="text-base font-semibold tracking-tight truncate leading-tight">Greenfield, WI</div>
+          <div id="header-updated" class="text-[11px] opacity-65 truncate leading-tight">Updating…</div>
+        </div>
+      </button>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btn-gps" title="Use GPS location" aria-label="Use GPS location" class="w-9 h-9 rounded-xl app-subcard flex items-center justify-center transition">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
+          </svg>
+        </button>
+        <button id="btn-refresh" title="Refresh weather" aria-label="Refresh weather" class="w-9 h-9 rounded-xl app-subcard flex items-center justify-center transition">
+          <svg id="refresh-icon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+          </svg>
+        </button>
+        <button id="btn-open-settings" title="Settings" aria-label="Settings" class="w-9 h-9 rounded-xl app-subcard flex items-center justify-center transition">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.66.08 1.24.47 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Error banner -->
+    <div id="error-banner" class="hidden app-card px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 border-red-500/40 bg-red-500/10 text-red-200">
+      <span id="error-text">Unable to refresh weather data.</span>
+      <button id="error-dismiss" class="text-[11px] font-semibold underline shrink-0">Dismiss</button>
+    </div>
+
+    <!-- Current Weather Card -->
+    <section class="app-card p-4 space-y-3">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <div class="flex items-start leading-none">
+            <span id="current-temp" class="text-6xl font-bold tracking-tight">--</span>
+            <span id="current-unit" class="text-2xl font-medium opacity-70 mt-1.5">°F</span>
+          </div>
+          <div id="current-condition" class="text-sm font-medium mt-1.5">Loading…</div>
+          <div id="current-hilo" class="text-xs opacity-65 mt-0.5">H: --° · L: --°</div>
+        </div>
+        <div id="current-icon" class="w-20 h-20 flex items-center justify-center shrink-0"></div>
+      </div>
+
+      <!-- Primary inline stats -->
+      <div class="grid grid-cols-3 gap-2 pt-1">
+        <div class="app-subcard px-2.5 py-2 text-center">
+          <div class="text-[10px] uppercase tracking-wider opacity-60">Feels Like</div>
+          <div id="stat-feels" class="text-sm font-semibold mt-0.5">--°</div>
+        </div>
+        <div class="app-subcard px-2.5 py-2 text-center">
+          <div class="text-[10px] uppercase tracking-wider opacity-60">Humidity</div>
+          <div id="stat-humidity" class="text-sm font-semibold mt-0.5">--%</div>
+        </div>
+        <div class="app-subcard px-2.5 py-2 text-center">
+          <div class="text-[10px] uppercase tracking-wider opacity-60">Wind</div>
+          <div id="stat-wind" class="text-sm font-semibold mt-0.5">--</div>
+        </div>
+      </div>
+
+      <!-- Collapsible More Details -->
+      <div>
+        <button id="btn-toggle-details" class="w-full flex items-center justify-between text-xs font-medium px-2 py-1.5 rounded-lg opacity-80 hover:opacity-100 transition">
+          <span id="details-toggle-label">More details</span>
+          <svg id="details-chevron" class="w-4 h-4 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </button>
+
+        <div id="details-drawer" class="accordion-wrapper">
+          <div class="accordion-inner">
+            <div class="grid grid-cols-2 gap-2 pt-2">
+              <div class="app-subcard px-3 py-2.5">
+                <div class="text-[10px] uppercase tracking-wider opacity-60">Dew Point</div>
+                <div id="metric-dewpoint" class="text-sm font-semibold mt-0.5">--°</div>
+              </div>
+              <div class="app-subcard px-3 py-2.5">
+                <div class="text-[10px] uppercase tracking-wider opacity-60">UV Index</div>
+                <div id="metric-uv" class="text-sm font-semibold mt-0.5">--</div>
+              </div>
+              <div class="app-subcard px-3 py-2.5">
+                <div class="text-[10px] uppercase tracking-wider opacity-60">Pressure</div>
+                <div id="metric-pressure" class="text-sm font-semibold mt-0.5">--</div>
+              </div>
+              <div class="app-subcard px-3 py-2.5">
+                <div class="text-[10px] uppercase tracking-wider opacity-60">Visibility</div>
+                <div id="metric-visibility" class="text-sm font-semibold mt-0.5">--</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MinuteCast Card -->
+    <section class="app-card p-4 space-y-2.5">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xs font-semibold uppercase tracking-wider opacity-70">MinuteCast · Next Hour</h2>
+        <span id="minutecast-badge" class="text-[11px] font-medium px-2 py-0.5 rounded-full accent-soft">--</span>
+      </div>
+      <div id="minutecast-summary" class="text-sm font-medium">Checking precipitation…</div>
+      <div id="minutecast-bars" class="grid grid-cols-4 gap-2 pt-1"></div>
+    </section>
+
+    <!-- Next 12 Hours Card -->
+    <section class="app-card p-4 space-y-2.5">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xs font-semibold uppercase tracking-wider opacity-70">Next 12 Hours</h2>
+        <span class="text-[11px] opacity-55">Swipe →</span>
+      </div>
+      <div id="hourly-strip" class="flex gap-2 overflow-x-auto no-scrollbar pb-1" style="scroll-snap-type: x proximity;"></div>
+    </section>
+
+    <!-- Live Radar Card -->
+    <section id="radar-card" class="app-card p-3.5 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <h2 class="text-xs font-semibold uppercase tracking-wider opacity-70 truncate">Live Radar</h2>
+          <span id="radar-timestamp" class="text-[11px] font-medium px-2 py-0.5 rounded-full accent-soft truncate">Loading…</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="btn-basemap" class="text-[11px] font-medium px-2.5 py-1 rounded-lg app-subcard">Dark</button>
+          <button id="btn-zoom-us" class="text-[11px] font-medium px-2.5 py-1 rounded-lg app-subcard">Zoom US</button>
+          <button id="btn-recenter" title="Center on location" class="p-1.5 rounded-lg app-subcard">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
+            </svg>
+          </button>
+          <button id="btn-fullscreen" title="Expand radar" class="p-1.5 rounded-lg app-subcard">
+            <svg id="fs-icon" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 3 21 3 21 9"/>
+              <polyline points="9 21 3 21 3 15"/>
+              <line x1="21" y1="3" x2="14" y2="10"/>
+              <line x1="3" y1="21" x2="10" y2="14"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="map-wrapper" class="relative w-full h-64 rounded-xl overflow-hidden border border-white/10">
+        <div id="radar-map" class="w-full h-full"></div>
+      </div>
+
+      <div class="flex items-center gap-2.5 pt-0.5">
+        <button id="btn-radar-play" class="w-8 h-8 rounded-full accent-bg flex items-center justify-center shrink-0" aria-label="Play or pause radar">
+          <svg id="radar-play-icon" class="w-3.5 h-3.5 ml-0.5" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="5 3 19 12 5 21 5 3"/>
+          </svg>
+        </button>
+        <input id="radar-scrubber" type="range" min="0" max="0" value="0" class="flex-1 accent-slider cursor-pointer" />
+        <span id="radar-frame-count" class="text-[11px] opacity-65 w-10 text-right tabular-nums">0/0</span>
+      </div>
+    </section>
+
+    <!-- 7-Day Forecast Card -->
+    <section class="app-card p-4 space-y-2">
+      <div class="flex items-center justify-between mb-1">
+        <h2 class="text-xs font-semibold uppercase tracking-wider opacity-70">7-Day Forecast</h2>
+        <span id="daily-source" class="text-[10px] opacity-55">NWS</span>
+      </div>
+      <div id="daily-list" class="divide-y divide-white/5"></div>
+    </section>
+  </div>
+
+  <!-- Search Modal -->
+  <div id="search-modal" class="hidden fixed inset-0 z-50 flex items-start justify-center p-4 pt-14 bg-black/70 backdrop-blur-sm">
+    <div class="app-card w-full max-w-[440px] p-4 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold">Search US Location</h3>
+        <button id="btn-close-search" class="text-xs opacity-70 hover:opacity-100 px-2 py-1 rounded-lg app-subcard">Close</button>
+      </div>
+      <form id="search-form" class="flex gap-2">
+        <input id="search-input" type="text" placeholder="City, state, or ZIP…" class="flex-1 px-3 py-2 rounded-xl app-subcard text-sm outline-none focus:ring-2 focus:ring-[var(--accent)]" />
+        <button type="submit" class="px-3.5 py-2 rounded-xl text-sm font-semibold accent-bg">Search</button>
+      </form>
+      <div id="search-results" class="space-y-1.5 max-h-64 overflow-y-auto"></div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 bg-black/70 backdrop-blur-sm">
+    <div class="app-card w-full max-w-[440px] max-h-[88dvh] overflow-y-auto p-4 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between sticky top-0 py-1" style="background: var(--surface);">
+        <h3 class="text-base font-semibold">AccuCast Settings</h3>
+        <button id="btn-close-settings" class="text-xs font-medium px-3 py-1.5 rounded-lg app-subcard">Done</button>
+      </div>
+
+      <!-- Units -->
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-semibold uppercase tracking-wider opacity-65">Temperature Units</div>
+        <div class="grid grid-cols-2 gap-2">
+          <button data-unit="F" class="unit-btn py-2 rounded-xl text-xs font-semibold app-subcard">Fahrenheit (°F)</button>
+          <button data-unit="C" class="unit-btn py-2 rounded-xl text-xs font-semibold app-subcard">Celsius (°C)</button>
+        </div>
+      </div>
+
+      <!-- Themes -->
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-semibold uppercase tracking-wider opacity-65">Theme (5)</div>
+        <div id="theme-grid" class="grid grid-cols-3 gap-2"></div>
+      </div>
+
+      <!-- Accent Colors -->
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-semibold uppercase tracking-wider opacity-65">Accent Color (17)</div>
+        <div id="accent-grid" class="grid grid-cols-6 gap-2"></div>
+      </div>
+
+      <!-- Icon Packs -->
+      <div class="space-y-1.5 pb-1">
+        <div class="text-[11px] font-semibold uppercase tracking-wider opacity-65">Weather Icon Pack (5)</div>
+        <div id="iconpack-grid" class="grid grid-cols-2 gap-2"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const THEMES = {
+      amoled: { label: 'AMOLED', bg: '#000000', surface: '#0b0b0f', surface2: '#14141a', border: 'rgba(255,255,255,0.08)', text: '#f8fafc', muted: '#94a3b8', dark: true },
+      midnight: { label: 'Midnight', bg: '#070b14', surface: '#0e1526', surface2: '#162038', border: 'rgba(148,163,184,0.14)', text: '#f1f5f9', muted: '#94a3b8', dark: true },
+      darkgrey: { label: 'Dark Grey', bg: '#111214', surface: '#1a1c20', surface2: '#23262c', border: 'rgba(255,255,255,0.09)', text: '#f4f4f5', muted: '#a1a1aa', dark: true },
+      dark: { label: 'Dark', bg: '#121212', surface: '#1e1e1e', surface2: '#282828', border: 'rgba(255,255,255,0.10)', text: '#f5f5f5', muted: '#a3a3a3', dark: true },
+      light: { label: 'Light', bg: '#f1f5f9', surface: '#ffffff', surface2: '#f1f5f9', border: 'rgba(15,23,42,0.09)', text: '#0f172a', muted: '#475569', dark: false }
+    };
+
+    const ACCENTS = {
+      sky:       { label: 'Sky',        hex: '#38bdf8', soft: 'rgba(56,189,248,0.18)',  fg: '#082f49' },
+      indigo:    { label: 'Indigo',     hex: '#818cf8', soft: 'rgba(129,140,248,0.18)', fg: '#1e1b4b' },
+      emerald:   { label: 'Emerald',    hex: '#34d399', soft: 'rgba(52,211,153,0.18)',  fg: '#064e3b' },
+      amber:     { label: 'Amber',      hex: '#fbbf24', soft: 'rgba(251,191,36,0.18)',  fg: '#451a03' },
+      rose:      { label: 'Rose',       hex: '#fb7185', soft: 'rgba(251,113,133,0.18)', fg: '#4c0519' },
+      violet:    { label: 'Violet',     hex: '#a78bfa', soft: 'rgba(167,139,250,0.18)', fg: '#2e1065' },
+      cyan:      { label: 'Cyan',       hex: '#22d3ee', soft: 'rgba(34,211,238,0.18)',  fg: '#083344' },
+      orange:    { label: 'Orange',     hex: '#fb923c', soft: 'rgba(251,146,60,0.18)',  fg: '#431407' },
+      teal:      { label: 'Teal',       hex: '#2dd4bf', soft: 'rgba(45,212,191,0.18)',  fg: '#042f2e' },
+      lime:      { label: 'Lime',       hex: '#a3e635', soft: 'rgba(163,230,53,0.18)',  fg: '#1a2e05' },
+      deepnavy:  { label: 'Deep Navy',  hex: '#1e3a8a', soft: 'rgba(30,58,138,0.28)',   fg: '#f8fafc' },
+      slateblue: { label: 'Slate Blue', hex: '#334155', soft: 'rgba(51,65,85,0.28)',    fg: '#f8fafc' },
+      forest:    { label: 'Forest',     hex: '#166534', soft: 'rgba(22,101,52,0.28)',   fg: '#f8fafc' },
+      burgundy:  { label: 'Burgundy',   hex: '#881337', soft: 'rgba(136,19,55,0.28)',   fg: '#f8fafc' },
+      deepplum:  { label: 'Deep Plum',  hex: '#581c87', soft: 'rgba(88,28,135,0.28)',   fg: '#f8fafc' },
+      burntamber:{ label: 'Burnt Amber',hex: '#9a3412', soft: 'rgba(154,52,18,0.28)',   fg: '#f8fafc' },
+      darkgray:  { label: 'Dark Gray',  hex: '#4b5563', soft: 'rgba(75,85,99,0.26)',    fg: '#ffffff' }
+    };
+
+    const ICON_PACKS = {
+      line: 'Line',
+      emoji: 'Emoji',
+      filled: 'Filled',
+      duotone: 'Duotone',
+      minimal: 'Minimal'
+    };
+
+    function readStorage(key, fallback) {
+      try {
+        const v = localStorage.getItem(key);
+        return v !== null ? v : fallback;
+      } catch { return fallback; }
+    }
+    function writeStorage(key, val) {
+      try { localStorage.setItem(key, val); } catch {}
+    }
+
+    const savedTheme = readStorage('usw_theme', 'amoled');
+    const savedAccent = readStorage('usw_accent', 'sky');
+    const savedIconPack = readStorage('usw_iconpack', 'line');
+
+    const state = {
+      // Use a neutral map fallback until the browser supplies the device's location.
+      lat: parseFloat(readStorage('usw_city', '') === 'Greenfield, WI' ? '39.5' : readStorage('usw_lat', '39.5')),
+      lon: parseFloat(readStorage('usw_city', '') === 'Greenfield, WI' ? '-98.35' : readStorage('usw_lon', '-98.35')),
+      city: readStorage('usw_city', '') === 'Greenfield, WI' ? 'Finding your location…' : readStorage('usw_city', 'Finding your location…'),
+      unit: readStorage('usw_unit', 'F') === 'C' ? 'C' : 'F',
+      theme: THEMES[savedTheme] ? savedTheme : 'amoled',
+      accent: ACCENTS[savedAccent] ? savedAccent : 'sky',
+      iconPack: ICON_PACKS[savedIconPack] ? savedIconPack : 'line',
+      basemapOverride: null,
+      detailsOpen: false,
+      lastOpenMeteo: null,
+      lastDailySource: 'NWS',
+      lastDailyPeriods: [],
+      map: null,
+      baseLayers: [],
+      locationMarker: null,
+      radarFrames: [],
+      radarLayers: [],
+      radarIndex: 0,
+      radarPlaying: true,
+      radarTimer: null
+    };
+
+    // Weather Icon Helper
+    function weatherCodeToMeta(code, isDay = true) {
+      if (code === 0) return { label: isDay ? 'Clear' : 'Clear Night', kind: isDay ? 'sun' : 'moon' };
+      if (code === 1 || code === 2) return { label: 'Partly Cloudy', kind: isDay ? 'partly' : 'partly-night' };
+      if (code === 3) return { label: 'Overcast', kind: 'cloud' };
+      if (code === 45 || code === 48) return { label: 'Fog', kind: 'fog' };
+      if ([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82].includes(code)) return { label: 'Rain', kind: 'rain' };
+      if ([71, 73, 75, 77, 85, 86].includes(code)) return { label: 'Snow', kind: 'snow' };
+      if ([95, 96, 99].includes(code)) return { label: 'Thunderstorm', kind: 'storm' };
+      return { label: 'Cloudy', kind: 'cloud' };
+    }
+
+    function nwsTextToCode(text = '') {
+      const t = text.toLowerCase();
+      if (t.includes('thunder')) return 95;
+      if (t.includes('snow') || t.includes('flurr') || t.includes('blizzard')) return 73;
+      if (t.includes('rain') || t.includes('shower') || t.includes('drizzle')) return 61;
+      if (t.includes('fog') || t.includes('mist') || t.includes('haze')) return 45;
+      if (t.includes('partly') || t.includes('mostly sunny') || t.includes('mostly clear')) return 2;
+      if (t.includes('cloud') || t.includes('overcast')) return 3;
+      return 0;
+    }
+
+    function renderWeatherIcon(kind, size = 40) {
+      const pack = state.iconPack;
+      if (pack === 'emoji') {
+        const map = { sun: '☀️', moon: '🌙', partly: '⛅', 'partly-night': '☁️', cloud: '☁️', fog: '🌫️', rain: '🌧️', snow: '❄️', storm: '⛈️' };
+        return `<span style="font-size:${Math.round(size * 0.72)}px;line-height:1">${map[kind] || '☁️'}</span>`;
+      }
+
+      const strokeW = pack === 'minimal' ? '1.6' : pack === 'filled' ? '1.5' : '2';
+      const fill = pack === 'filled' ? 'currentColor' : pack === 'duotone' ? 'var(--accent-soft)' : 'none';
+      const accent = pack === 'duotone' || pack === 'line' ? 'var(--accent)' : 'currentColor';
+      const svgBase = `width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"`;
+
+      switch (kind) {
+        case 'sun':
+          return `<svg ${svgBase} stroke="${accent}" stroke-width="${strokeW}">
+            <circle cx="12" cy="12" r="4" fill="${pack === 'filled' ? '#fbbf24' : fill}" stroke="${pack === 'filled' ? '#fbbf24' : accent}"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+          </svg>`;
+        case 'moon':
+          return `<svg ${svgBase} stroke="${accent}" stroke-width="${strokeW}">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" fill="${fill}"/>
+          </svg>`;
+        case 'partly':
+        case 'partly-night':
+          return `<svg ${svgBase} stroke="currentColor" stroke-width="${strokeW}">
+            <circle cx="15" cy="8" r="3" stroke="${accent}" fill="${pack === 'duotone' ? 'var(--accent-soft)' : 'none'}"/>
+            <path d="M7 18h9a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 6 11a3.5 3.5 0 0 0 1 7z" fill="${fill}"/>
+          </svg>`;
+        case 'rain':
+          return `<svg ${svgBase} stroke="currentColor" stroke-width="${strokeW}">
+            <path d="M6 15h11a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 7 8a3.5 3.5 0 0 0-1 7z" fill="${fill}"/>
+            <path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3" stroke="${accent}"/>
+          </svg>`;
+        case 'snow':
+          return `<svg ${svgBase} stroke="currentColor" stroke-width="${strokeW}">
+            <path d="M6 15h11a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 7 8a3.5 3.5 0 0 0-1 7z" fill="${fill}"/>
+            <circle cx="9" cy="19" r="0.8" fill="${accent}" stroke="${accent}"/>
+            <circle cx="12.5" cy="20.5" r="0.8" fill="${accent}" stroke="${accent}"/>
+            <circle cx="16" cy="19" r="0.8" fill="${accent}" stroke="${accent}"/>
+          </svg>`;
+        case 'storm':
+          return `<svg ${svgBase} stroke="currentColor" stroke-width="${strokeW}">
+            <path d="M6 14h11a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 7 7a3.5 3.5 0 0 0-1 7z" fill="${fill}"/>
+            <polyline points="13 14 10 18 13 18 11 22" stroke="${accent}" fill="none"/>
+          </svg>`;
+        case 'fog':
+          return `<svg ${svgBase} stroke="currentColor" stroke-width="${strokeW}">
+            <path d="M4 10h16M3 14h18M6 18h12" stroke="${accent}"/>
+          </svg>`;
+        default:
+          return `<svg ${svgBase} stroke="currentColor" stroke-width="${strokeW}">
+            <path d="M6 18h11a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 7 11a3.5 3.5 0 0 0-1 7z" fill="${fill}"/>
+          </svg>`;
+      }
+    }
+
+    // Conversion helpers
+    function formatTemp(fVal) {
+      if (fVal === null || fVal === undefined || Number.isNaN(fVal)) return '--';
+      return Math.round(state.unit === 'C' ? (fVal - 32) * 5 / 9 : fVal);
+    }
+    function formatWind(mph) {
+      if (mph === null || mph === undefined || Number.isNaN(mph)) return '--';
+      return state.unit === 'C' ? `${Math.round(mph * 1.60934)} km/h` : `${Math.round(mph)} mph`;
+    }
+    function formatPressure(hpa) {
+      if (hpa === null || hpa === undefined || Number.isNaN(hpa)) return '--';
+      return state.unit === 'C' ? `${Math.round(hpa)} hPa` : `${(hpa * 0.02953).toFixed(2)} inHg`;
+    }
+    function formatVisibility(meters) {
+      if (meters === null || meters === undefined || Number.isNaN(meters)) return '--';
+      return state.unit === 'C' ? `${(meters / 1000).toFixed(1)} km` : `${(meters / 1609.34).toFixed(1)} mi`;
+    }
+
+    function applyThemeAndAccent() {
+      const t = THEMES[state.theme] || THEMES.amoled;
+      const a = ACCENTS[state.accent] || ACCENTS.sky;
+      const root = document.documentElement;
+      root.style.setProperty('--bg', t.bg);
+      root.style.setProperty('--surface', t.surface);
+      root.style.setProperty('--surface-2', t.surface2);
+      root.style.setProperty('--border', t.border);
+      root.style.setProperty('--text', t.text);
+      root.style.setProperty('--muted', t.muted);
+      root.style.setProperty('--accent', a.hex);
+      root.style.setProperty('--accent-soft', a.soft);
+      root.style.setProperty('--accent-fg', a.fg);
+
+      const meta = document.getElementById('meta-theme-color');
+      if (meta) meta.setAttribute('content', t.bg);
+
+      if (state.map && !state.basemapOverride) {
+        setBasemap(t.dark ? 'dark' : 'street');
+      }
+      renderSettingsUI();
+    }
+
+    function findCurrentHourIndex(hourlyTimes = []) {
+      if (!hourlyTimes.length) return 0;
+      const now = Date.now();
+      let bestIdx = 0;
+      let bestDiff = Infinity;
+      for (let i = 0; i < hourlyTimes.length; i++) {
+        const ts = new Date(hourlyTimes[i]).getTime();
+        const diff = Math.abs(ts - now);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    }
+
+    async function fetchWithTimeout(url, timeoutMs = 8000, options = {}) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, { ...options, signal: ctrl.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    async function loadAllWeather() {
+      const refreshIcon = document.getElementById('refresh-icon');
+      const errorBanner = document.getElementById('error-banner');
+      refreshIcon.classList.add('spin');
+      errorBanner.classList.add('hidden');
+
+      try {
+        const omUrl = `https://api.open-meteo.com/v1/forecast?latitude=${state.lat}&longitude=${state.lon}` +
+          `&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m` +
+          `&minutely_15=precipitation` +
+          `&hourly=temperature_2m,precipitation_probability,weather_code,dew_point_2m,uv_index,pressure_msl,visibility` +
+          `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max` +
+          `&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7`;
+
+        const nwsPointsPromise = (async () => {
+          const pRes = await fetchWithTimeout(`https://api.weather.gov/points/${state.lat.toFixed(4)},${state.lon.toFixed(4)}`, 8000);
+          const pData = await pRes.json();
+          const forecastUrl = pData?.properties?.forecast;
+          if (!forecastUrl) throw new Error('No NWS forecast URL');
+          const fRes = await fetchWithTimeout(forecastUrl, 8000);
+          return await fRes.json();
+        })();
+
+        const [omSettled, nwsSettled] = await Promise.allSettled([
+          fetchWithTimeout(omUrl, 8000).then(r => r.json()),
+          nwsPointsPromise
+        ]);
+
+        if (omSettled.status === 'fulfilled') {
+          state.lastOpenMeteo = omSettled.value;
+          renderCurrentAndHourly(omSettled.value);
+          renderMinuteCast(omSettled.value);
+        } else {
+          throw new Error('Could not load Open-Meteo data.');
+        }
+
+        if (nwsSettled.status === 'fulfilled' && nwsSettled.value?.properties?.periods?.length) {
+          state.lastDailySource = 'NWS';
+          state.lastDailyPeriods = buildDailyFromNWS(nwsSettled.value.properties.periods);
+        } else {
+          state.lastDailySource = 'Open-Meteo';
+          state.lastDailyPeriods = buildDailyFromOpenMeteo(state.lastOpenMeteo);
+        }
+        renderDailyForecast();
+
+        const now = new Date();
+        document.getElementById('header-updated').textContent =
+          `Updated ${now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+      } catch (err) {
+        document.getElementById('error-text').textContent = err?.message || 'Unable to load weather data.';
+        errorBanner.classList.remove('hidden');
+        document.getElementById('header-updated').textContent = 'Update failed';
+      } finally {
+        refreshIcon.classList.remove('spin');
+      }
+    }
+
+    function renderCurrentAndHourly(om) {
+      const c = om.current || {};
+      const h = om.hourly || {};
+      const d = om.daily || {};
+      const idx = findCurrentHourIndex(h.time || []);
+
+      const meta = weatherCodeToMeta(c.weather_code, Boolean(c.is_day));
+      document.getElementById('header-city').textContent = state.city;
+      document.getElementById('current-temp').textContent = formatTemp(c.temperature_2m);
+      document.getElementById('current-unit').textContent = `°${state.unit}`;
+      document.getElementById('current-condition').textContent = meta.label;
+      document.getElementById('current-icon').innerHTML = renderWeatherIcon(meta.kind, 72);
+
+      const hi = d.temperature_2m_max?.[0];
+      const lo = d.temperature_2m_min?.[0];
+      document.getElementById('current-hilo').textContent = `H: ${formatTemp(hi)}° · L: ${formatTemp(lo)}°`;
+
+      document.getElementById('stat-feels').textContent = `${formatTemp(c.apparent_temperature)}°`;
+      document.getElementById('stat-humidity').textContent = c.relative_humidity_2m != null ? `${Math.round(c.relative_humidity_2m)}%` : '--%';
+      document.getElementById('stat-wind').textContent = formatWind(c.wind_speed_10m);
+
+      // Comfort metrics from hourly[] via safe index
+      document.getElementById('metric-dewpoint').textContent = `${formatTemp(h.dew_point_2m?.[idx])}°`;
+      const uv = h.uv_index?.[idx];
+      document.getElementById('metric-uv').textContent = uv != null ? uv.toFixed(1) : '--';
+      document.getElementById('metric-pressure').textContent = formatPressure(h.pressure_msl?.[idx]);
+      document.getElementById('metric-visibility').textContent = formatVisibility(h.visibility?.[idx]);
+
+      // Next 12 hours strip
+      const strip = document.getElementById('hourly-strip');
+      let html = '';
+      for (let i = idx; i < Math.min(idx + 12, (h.time || []).length); i++) {
+        const dt = new Date(h.time[i]);
+        const label = i === idx ? 'Now' : dt.toLocaleTimeString([], { hour: 'numeric' });
+        const pop = h.precipitation_probability?.[i] ?? 0;
+        const hMeta = weatherCodeToMeta(h.weather_code?.[i], dt.getHours() >= 6 && dt.getHours() < 19);
+        html += `
+          <div class="app-subcard shrink-0 w-16 py-2.5 px-1.5 flex flex-col items-center gap-1 text-center" style="scroll-snap-align: start;">
+            <span class="text-[11px] font-medium opacity-75">${label}</span>
+            <div class="w-8 h-8 flex items-center justify-center">${renderWeatherIcon(hMeta.kind, 26)}</div>
+            <span class="text-xs font-semibold">${formatTemp(h.temperature_2m?.[i])}°</span>
+            <span class="text-[10px] accent-text font-medium">${pop > 0 ? pop + '%' : '—'}</span>
+          </div>`;
+      }
+      strip.innerHTML = html;
+    }
+
+    function renderMinuteCast(om) {
+      const m = om.minutely_15 || {};
+      const times = m.time || [];
+      const precips = m.precipitation || [];
+      const idx = findCurrentHourIndex(times);
+      const slice = precips.slice(idx, idx + 4);
+      while (slice.length < 4) slice.push(0);
+
+      const maxVal = Math.max(...slice, 0.5);
+      const anyRain = slice.some(v => v > 0.05);
+      document.getElementById('minutecast-badge').textContent = anyRain ? 'Precip' : 'Dry';
+      document.getElementById('minutecast-summary').textContent = anyRain
+        ? 'Light to moderate precipitation possible in the next hour.'
+        : 'No precipitation expected for at least 60 minutes.';
+
+      const labels = ['0–15m', '15–30m', '30–45m', '45–60m'];
+      document.getElementById('minutecast-bars').innerHTML = slice.map((val, i) => {
+        const pct = anyRain ? Math.max(8, Math.round((val / maxVal) * 100)) : 6;
+        return `
+          <div class="flex flex-col items-center gap-1">
+            <div class="w-full h-12 rounded-lg app-subcard flex items-end overflow-hidden p-1">
+              <div class="w-full rounded-sm transition-all duration-300" style="height:${pct}%; background: ${val > 0.05 ? 'var(--accent)' : 'rgba(148,163,184,0.25)'};"></div>
+            </div>
+            <span class="text-[10px] opacity-65">${labels[i]}</span>
+          </div>`;
+      }).join('');
+    }
+
+    function buildDailyFromNWS(periods) {
+      const days = [];
+      for (let i = 0; i < periods.length; i++) {
+        const p = periods[i];
+        if (p.isDaytime) {
+          const night = periods[i + 1] && !periods[i + 1].isDaytime ? periods[i + 1] : null;
+          days.push({
+            name: p.name,
+            hi: p.temperature,
+            lo: night ? night.temperature : p.temperature - 12,
+            pop: p.probabilityOfPrecipitation?.value ?? 0,
+            shortForecast: p.shortForecast,
+            detail: p.detailedForecast,
+            code: nwsTextToCode(p.shortForecast)
+          });
+        }
+        if (days.length >= 7) break;
+      }
+      return days;
+    }
+
+    function buildDailyFromOpenMeteo(om) {
+      const d = om?.daily || {};
+      const out = [];
+      for (let i = 0; i < Math.min(7, (d.time || []).length); i++) {
+        const dt = new Date(d.time[i] + 'T12:00:00');
+        const name = i === 0 ? 'Today' : dt.toLocaleDateString([], { weekday: 'long' });
+        const meta = weatherCodeToMeta(d.weather_code?.[i], true);
+        out.push({
+          name,
+          hi: d.temperature_2m_max?.[i],
+          lo: d.temperature_2m_min?.[i],
+          pop: d.precipitation_probability_max?.[i] ?? 0,
+          shortForecast: meta.label,
+          detail: `${meta.label}. High near ${formatTemp(d.temperature_2m_max?.[i])}°, low around ${formatTemp(d.temperature_2m_min?.[i])}°.`,
+          code: d.weather_code?.[i] ?? 2
+        });
+      }
+      return out;
+    }
+
+    function renderDailyForecast() {
+      document.getElementById('daily-source').textContent = state.lastDailySource;
+      const list = document.getElementById('daily-list');
+      list.innerHTML = state.lastDailyPeriods.map((day, idx) => {
+        const meta = weatherCodeToMeta(day.code, true);
+        return `
+          <div class="py-2">
+            <button type="button" data-daily-idx="${idx}" class="daily-row-btn w-full text-left flex flex-col gap-0.5 py-1">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div class="w-7 h-7 flex items-center justify-center shrink-0">${renderWeatherIcon(meta.kind, 24)}</div>
+                  <span class="text-sm font-semibold truncate">${day.name}</span>
+                </div>
+                <div class="flex items-center gap-3 shrink-0">
+                  <span class="text-[11px] accent-text font-medium">${day.pop > 0 ? day.pop + '%' : ''}</span>
+                  <div class="text-sm tabular-nums">
+                    <span class="font-semibold">${formatTemp(day.hi)}°</span>
+                    <span class="opacity-55 ml-1">${formatTemp(day.lo)}°</span>
+                  </div>
+                </div>
+              </div>
+              <div class="text-xs opacity-65 pl-9 truncate">${day.shortForecast}</div>
+            </button>
+            <div id="daily-drawer-${idx}" class="accordion-wrapper">
+              <div class="accordion-inner">
+                <p class="text-xs opacity-80 leading-relaxed pl-9 pr-2 pt-1.5 pb-1">${day.detail || ''}</p>
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+
+      list.querySelectorAll('.daily-row-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const i = btn.getAttribute('data-daily-idx');
+          const drawer = document.getElementById(`daily-drawer-${i}`);
+          if (drawer) drawer.classList.toggle('open');
+        });
+      });
+    }
+
+    // Leaflet Radar Map (Esri + NOAA/NCEP OpenGeo WMS 5-min loop)
+    function initMap() {
+      try {
+        if (typeof L === 'undefined') return;
+        state.map = L.map('radar-map', {
+          center: [state.lat, state.lon],
+          zoom: 9,
+          zoomControl: false,
+          attributionControl: true
+        });
+        const t = THEMES[state.theme] || THEMES.amoled;
+        setBasemap(t.dark ? 'dark' : 'street');
+        state.locationMarker = L.circleMarker([state.lat, state.lon], {
+          radius: 5,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: '#38bdf8',
+          fillOpacity: 1
+        }).addTo(state.map);
+        loadRadarCapabilities();
+      } catch (err) {
+        console.warn('Map initialization skipped:', err);
+      }
+    }
+
+    function setBasemap(mode) {
+      if (!state.map) return;
+      state.baseLayers.forEach(l => state.map.removeLayer(l));
+      state.baseLayers = [];
+
+      if (mode === 'street') {
+        const street = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+          attribution: 'Esri',
+          maxZoom: 18
+        }).addTo(state.map);
+        state.baseLayers.push(street);
+        document.getElementById('btn-basemap').textContent = 'Street';
+      } else {
+        const darkBase = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+          attribution: 'Esri',
+          maxZoom: 16
+        }).addTo(state.map);
+        const darkRef = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+          maxZoom: 16
+        }).addTo(state.map);
+        state.baseLayers.push(darkBase, darkRef);
+        document.getElementById('btn-basemap').textContent = 'Dark';
+      }
+      state.currentBasemap = mode;
+    }
+
+    function updateMapLocation() {
+      if (!state.map) return;
+      state.map.setView([state.lat, state.lon], 9);
+      if (state.locationMarker) state.locationMarker.setLatLng([state.lat, state.lon]);
+    }
+
+    function filterFiveMinuteFrames(timestamps = []) {
+      const kept = [];
+      let lastMs = 0;
+      const sorted = timestamps
+        .map(t => ({ iso: t, ms: new Date(t).getTime() }))
+        .filter(x => !Number.isNaN(x.ms))
+        .sort((a, b) => a.ms - b.ms);
+      for (const item of sorted) {
+        if (item.ms - lastMs >= 4.5 * 60 * 1000) {
+          kept.push(item.iso);
+          lastMs = item.ms;
+        }
+      }
+      return kept.slice(-12);
+    }
+
+    async function loadRadarCapabilities() {
+      try {
+        const url = 'https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows?service=WMS&version=1.3.0&request=GetCapabilities';
+        const res = await fetchWithTimeout(url, 8000);
+        const xmlText = await res.text();
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(xmlText, 'text/xml');
+        const dim = doc.querySelector('Dimension[name="time"], Extent[name="time"]');
+        let frames = [];
+        if (dim && dim.textContent) {
+          const raw = dim.textContent.trim();
+          if (raw.includes('/')) {
+            const [startStr, endStr] = raw.split('/');
+            const endMs = new Date(endStr).getTime();
+            if (!Number.isNaN(endMs)) {
+              for (let i = 11; i >= 0; i--) {
+                frames.push(new Date(endMs - i * 5 * 60 * 1000).toISOString());
+              }
+            }
+          } else {
+            frames = filterFiveMinuteFrames(raw.split(',').map(s => s.trim()));
+          }
+        }
+        if (!frames.length) {
+          const now = Date.now();
+          for (let i = 11; i >= 0; i--) {
+            frames.push(new Date(now - i * 5 * 60 * 1000).toISOString());
+          }
+        }
+        buildRadarLayers(frames);
+      } catch {
+        const now = Date.now();
+        const fallback = [];
+        for (let i = 8; i >= 0; i--) {
+          fallback.push(new Date(now - i * 5 * 60 * 1000).toISOString());
+        }
+        buildRadarLayers(fallback);
+      }
+    }
+
+    function buildRadarLayers(frames) {
+      if (!state.map) return;
+      state.radarLayers.forEach(l => state.map.removeLayer(l));
+      state.radarFrames = frames;
+      state.radarLayers = frames.map(ts =>
+        L.tileLayer.wms('https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows', {
+          layers: 'conus_bref_qcd',
+          format: 'image/png',
+          transparent: true,
+          opacity: 0,
+          time: ts,
+          version: '1.3.0'
+        }).addTo(state.map)
+      );
+      const scrubber = document.getElementById('radar-scrubber');
+      scrubber.max = Math.max(0, frames.length - 1);
+      state.radarIndex = Math.max(0, frames.length - 1);
+      showRadarFrame(state.radarIndex);
+      startRadarLoop();
+    }
+
+    function showRadarFrame(idx) {
+      if (!state.radarLayers.length) return;
+      state.radarIndex = idx;
+      state.radarLayers.forEach((l, i) => l.setOpacity(i === idx ? 0.68 : 0));
+      document.getElementById('radar-scrubber').value = idx;
+      document.getElementById('radar-frame-count').textContent = `${idx + 1}/${state.radarFrames.length}`;
+      const ts = new Date(state.radarFrames[idx]);
+      document.getElementById('radar-timestamp').textContent = Number.isNaN(ts.getTime())
+        ? 'Live'
+        : ts.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    }
+
+    function startRadarLoop() {
+      if (state.radarTimer) clearInterval(state.radarTimer);
+      state.radarPlaying = true;
+      updatePlayIcon();
+      state.radarTimer = setInterval(() => {
+        if (!state.radarPlaying || !state.radarLayers.length) return;
+        showRadarFrame((state.radarIndex + 1) % state.radarFrames.length);
+      }, 650);
+    }
+
+    function updatePlayIcon() {
+      document.getElementById('radar-play-icon').innerHTML = state.radarPlaying
+        ? '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>'
+        : '<polygon points="5 3 19 12 5 21 5 3"/>';
+    }
+
+    // Settings UI
+    function renderSettingsUI() {
+      document.querySelectorAll('.unit-btn').forEach(btn => {
+        const active = btn.getAttribute('data-unit') === state.unit;
+        btn.className = `unit-btn py-2 rounded-xl text-xs font-semibold transition ${active ? 'accent-bg' : 'app-subcard'}`;
+      });
+
+      document.getElementById('theme-grid').innerHTML = Object.entries(THEMES).map(([k, t]) => `
+        <button data-theme="${k}" class="theme-btn py-2 px-2 rounded-xl text-xs font-medium transition ${state.theme === k ? 'accent-bg' : 'app-subcard'}">${t.label}</button>
+      `).join('');
+      document.querySelectorAll('.theme-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.theme = btn.getAttribute('data-theme');
+          writeStorage('usw_theme', state.theme);
+          applyThemeAndAccent();
+        });
+      });
+
+      document.getElementById('accent-grid').innerHTML = Object.entries(ACCENTS).map(([k, a]) => `
+        <button data-accent="${k}" title="${a.label}" class="accent-btn h-8 rounded-lg transition border-2 ${state.accent === k ? 'border-white scale-105' : 'border-transparent'}" style="background:${a.hex};"></button>
+      `).join('');
+      document.querySelectorAll('.accent-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.accent = btn.getAttribute('data-accent');
+          writeStorage('usw_accent', state.accent);
+          applyThemeAndAccent();
+        });
+      });
+
+      document.getElementById('iconpack-grid').innerHTML = Object.entries(ICON_PACKS).map(([k, label]) => `
+        <button data-pack="${k}" class="pack-btn py-2 rounded-xl text-xs font-medium transition ${state.iconPack === k ? 'accent-bg' : 'app-subcard'}">${label}</button>
+      `).join('');
+      document.querySelectorAll('.pack-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.iconPack = btn.getAttribute('data-pack');
+          writeStorage('usw_iconpack', state.iconPack);
+          renderSettingsUI();
+          if (state.lastOpenMeteo) renderCurrentAndHourly(state.lastOpenMeteo);
+          if (state.lastDailyPeriods.length) renderDailyForecast();
+        });
+      });
+    }
+
+    // Pull-to-refresh (strictly passive unless top-of-page downward drag)
+    function setupPullToRefresh() {
+      const indicator = document.getElementById('ptr-indicator');
+      const ptrText = document.getElementById('ptr-text');
+      let startY = null;
+      let pulling = false;
+
+      window.addEventListener('touchstart', (e) => {
+        if (window.scrollY > 0) return;
+        const target = e.target;
+        if (target.closest('.leaflet-container') || target.closest('.overflow-x-auto')) return;
+        if (!document.getElementById('settings-modal').classList.contains('hidden')) return;
+        if (!document.getElementById('search-modal').classList.contains('hidden')) return;
+        startY = e.touches[0].clientY;
+        pulling = false;
+      }, { passive: true });
+
+      window.addEventListener('touchmove', (e) => {
+        if (startY === null || window.scrollY > 0) return;
+        const dy = e.touches[0].clientY - startY;
+        if (dy > 10) {
+          pulling = true;
+          const h = Math.min(54, Math.round(dy * 0.45));
+          indicator.style.height = `${h}px`;
+          indicator.style.opacity = Math.min(1, dy / 90).toFixed(2);
+          ptrText.textContent = dy > 85 ? 'Release to refresh' : 'Pull to refresh';
+        }
+      }, { passive: true });
+
+      window.addEventListener('touchend', (e) => {
+        if (startY === null) return;
+        const endY = e.changedTouches[0]?.clientY ?? startY;
+        const dy = endY - startY;
+        startY = null;
+        if (pulling && dy > 85) {
+          ptrText.textContent = 'Refreshing…';
+          loadAllWeather();
+        }
+        pulling = false;
+        setTimeout(() => {
+          indicator.style.height = '0px';
+          indicator.style.opacity = '0';
+        }, 180);
+      }, { passive: true });
+    }
+
+    // Event Bindings
+    document.getElementById('btn-toggle-details').addEventListener('click', () => {
+      state.detailsOpen = !state.detailsOpen;
+      document.getElementById('details-drawer').classList.toggle('open', state.detailsOpen);
+      document.getElementById('details-toggle-label').textContent = state.detailsOpen ? 'Hide details' : 'More details';
+      document.getElementById('details-chevron').style.transform = state.detailsOpen ? 'rotate(180deg)' : 'rotate(0deg)';
+    });
+
+    document.getElementById('btn-refresh').addEventListener('click', loadAllWeather);
+    document.getElementById('error-dismiss').addEventListener('click', () => {
+      document.getElementById('error-banner').classList.add('hidden');
+    });
+
+    document.getElementById('btn-open-settings').addEventListener('click', () => {
+      renderSettingsUI();
+      document.getElementById('settings-modal').classList.remove('hidden');
+    });
+    document.getElementById('btn-close-settings').addEventListener('click', () => {
+      document.getElementById('settings-modal').classList.add('hidden');
+    });
+
+    document.querySelectorAll('.unit-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.unit = btn.getAttribute('data-unit');
+        writeStorage('usw_unit', state.unit);
+        renderSettingsUI();
+        if (state.lastOpenMeteo) renderCurrentAndHourly(state.lastOpenMeteo);
+        if (state.lastDailyPeriods.length) renderDailyForecast();
+      });
+    });
+
+    document.getElementById('btn-open-search').addEventListener('click', () => {
+      document.getElementById('search-modal').classList.remove('hidden');
+      document.getElementById('search-input').focus();
+    });
+    document.getElementById('btn-close-search').addEventListener('click', () => {
+      document.getElementById('search-modal').classList.add('hidden');
+    });
+
+    document.getElementById('search-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const q = document.getElementById('search-input').value.trim();
+      if (!q) return;
+      const resultsEl = document.getElementById('search-results');
+      resultsEl.innerHTML = '<div class="text-xs opacity-65 py-2">Searching…</div>';
+      try {
+        const res = await fetchWithTimeout(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&country=US`, 8000);
+        const data = await res.json();
+        const items = data.results || [];
+        if (!items.length) {
+          resultsEl.innerHTML = '<div class="text-xs opacity-65 py-2">No matching US locations found.</div>';
+          return;
+        }
+        resultsEl.innerHTML = items.map(it => {
+          const label = [it.name, it.admin1].filter(Boolean).join(', ');
+          return `<button type="button" data-lat="${it.latitude}" data-lon="${it.longitude}" data-label="${label}" class="search-item w-full text-left px-3 py-2 rounded-xl app-subcard text-sm hover:opacity-90 transition">${label}</button>`;
+        }).join('');
+        resultsEl.querySelectorAll('.search-item').forEach(btn => {
+          btn.addEventListener('click', () => {
+            state.lat = parseFloat(btn.getAttribute('data-lat'));
+            state.lon = parseFloat(btn.getAttribute('data-lon'));
+            state.city = btn.getAttribute('data-label');
+            writeStorage('usw_lat', String(state.lat));
+            writeStorage('usw_lon', String(state.lon));
+            writeStorage('usw_city', state.city);
+            document.getElementById('search-modal').classList.add('hidden');
+            updateMapLocation();
+            loadAllWeather();
+          });
+        });
+      } catch {
+        resultsEl.innerHTML = '<div class="text-xs text-red-300 py-2">Search failed. Please try again.</div>';
+      }
+    });
+
+    function applyDeviceLocation(pos) {
+      state.lat = pos.coords.latitude;
+      state.lon = pos.coords.longitude;
+      state.city = 'Current Location';
+      writeStorage('usw_lat', String(state.lat));
+      writeStorage('usw_lon', String(state.lon));
+      writeStorage('usw_city', state.city);
+      document.getElementById('header-city').textContent = state.city;
+      updateMapLocation();
+      loadAllWeather();
+    }
+
+    function requestDeviceLocation({ showError = true } = {}) {
+      if (!navigator.geolocation) {
+        if (showError) {
+          document.getElementById('header-updated').textContent = 'Location is not supported by this browser';
+        }
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        applyDeviceLocation,
+        (error) => {
+          if (!showError) return;
+          const messages = {
+            1: 'Location permission denied',
+            2: 'Current location unavailable',
+            3: 'Location request timed out'
+          };
+          document.getElementById('header-updated').textContent =
+            messages[error.code] || 'Unable to get current location';
+        },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 300000 }
+      );
+    }
+
+    document.getElementById('btn-gps').addEventListener('click', () => {
+      document.getElementById('header-updated').textContent = 'Finding your location…';
+      requestDeviceLocation();
+    });
+
+    document.getElementById('btn-basemap').addEventListener('click', () => {
+      const next = state.currentBasemap === 'dark' ? 'street' : 'dark';
+      state.basemapOverride = next;
+      setBasemap(next);
+    });
+
+    document.getElementById('btn-zoom-us').addEventListener('click', () => {
+      if (state.map) state.map.setView([39.5, -98.35], 4);
+    });
+
+    document.getElementById('btn-recenter').addEventListener('click', () => {
+      if (state.map) state.map.setView([state.lat, state.lon], 9);
+    });
+
+    document.getElementById('btn-fullscreen').addEventListener('click', () => {
+      const card = document.getElementById('radar-card');
+      card.classList.toggle('fullscreen');
+      setTimeout(() => { if (state.map) state.map.invalidateSize(); }, 120);
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const card = document.getElementById('radar-card');
+        if (card.classList.contains('fullscreen')) {
+          card.classList.remove('fullscreen');
+          setTimeout(() => { if (state.map) state.map.invalidateSize(); }, 120);
+        }
+      }
+    });
+
+    document.getElementById('btn-radar-play').addEventListener('click', () => {
+      state.radarPlaying = !state.radarPlaying;
+      updatePlayIcon();
+    });
+
+    document.getElementById('radar-scrubber').addEventListener('input', (e) => {
+      state.radarPlaying = false;
+      updatePlayIcon();
+      showRadarFrame(parseInt(e.target.value, 10));
+    });
+
+    // Boot: request the device's current location on every launch.
+    // If permission is denied or unavailable, retain the last selected location
+    // (or use the neutral US map center on a first visit).
+    applyThemeAndAccent();
+    initMap();
+    setupPullToRefresh();
+    document.getElementById('header-city').textContent = state.city;
+    document.getElementById('header-updated').textContent = 'Finding your location…';
+    loadAllWeather();
+    requestDeviceLocation();
+    // Register Service Worker for PWA installability & offline shell
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
